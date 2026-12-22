@@ -515,5 +515,65 @@ public class BuildEngine {
         }
         return null;
     }
+ 
+    private BlockPos findNearestContainer(MinecraftClient client) {
+        BlockPos origin = client.player.getBlockPos();
+        int r = config.chestSearchRadius;
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        Vec3d eye = client.player.getEyePos();
 
-    private BlockPos findNearestC
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    BlockPos p = origin.add(dx, dy, dz);
+                    Block b = client.world.getBlockState(p).getBlock();
+                    if (b == Blocks.CHEST || b == Blocks.TRAPPED_CHEST || b == Blocks.BARREL) {
+                        double d = eye.distanceTo(Vec3d.ofCenter(p));
+                        if (d <= config.maxReach && d < bestDist) {
+                            bestDist = d;
+                            best = p;
+                        }
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private boolean intersectsPlayer(MinecraftClient client, BlockPos pos) {
+        Box blockBox = new Box(pos);
+        return client.player.getBoundingBox().intersects(blockBox);
+    }
+
+    private void lookAt(MinecraftClient client, Vec3d target) {
+        Vec3d eye = client.player.getEyePos();
+        double dx = target.x - eye.x;
+        double dy = target.y - eye.y;
+        double dz = target.z - eye.z;
+        double hDist = Math.sqrt(dx * dx + dz * dz);
+
+        float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0f;
+        float pitch = (float) -Math.toDegrees(Math.atan2(dy, hDist));
+        client.player.setYaw(MathHelper.wrapDegrees(yaw));
+        client.player.setPitch(MathHelper.clamp(pitch, -90.0f, 90.0f));
+    }
+
+    private void resetVerify() {
+        verifyPos = null;
+        verifyExpectedBlock = null;
+        verifyExpectAir = false;
+        verifyTimer = 0;
+    }
+
+    private String formatPos(BlockPos p) {
+        return p.getX() + ", " + p.getY() + ", " + p.getZ();
+    }
+
+    public static void sendMsg(MinecraftClient client, String msg) {
+        if (client.player != null) {
+            client.player.sendMessage(Text.literal(msg), false);
+        }
+    }
+}
+
