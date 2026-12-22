@@ -1,16 +1,16 @@
 package com.example.autobuild;
 
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.nbt.NbtCompound;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
-import net.minecraft.nbt.NbtList;
-import net.minecraft.nbt.NbtSizeTracker;
-import net.minecraft.registry.Registries;
-import net.minecraft.state.property.Property;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -26,24 +26,24 @@ public final class LitematicReader {
     private LitematicReader() {}
 
     public static List<BuildTask> loadSchematic(Path filePath) throws IOException {
-        NbtCompound root;
+        CompoundTag root;
         try (InputStream in = Files.newInputStream(filePath)) {
-            root = NbtIo.readCompressed(in, NbtSizeTracker.ofUnlimitedBytes());
+            root = NbtIo.readCompressed(in, NbtAccounter.unlimitedHeap());
         }
 
         List<BuildTask> rawTasks = new ArrayList<>();
-        NbtCompound regions = root.getCompound("Regions").orElse(new NbtCompound());
+        CompoundTag regions = root.getCompound("Regions").orElse(new CompoundTag());
 
         int minX = Integer.MAX_VALUE;
         int minY = Integer.MAX_VALUE;
         int minZ = Integer.MAX_VALUE;
 
-        for (String regionName : regions.getKeys()) {
-            NbtCompound region = regions.getCompound(regionName).orElse(null);
+        for (String regionName : regions.keySet()) {
+            CompoundTag region = regions.getCompound(regionName).orElse(null);
             if (region == null) continue;
 
-            NbtCompound posTag = region.getCompound("Position").orElse(new NbtCompound());
-            NbtCompound sizeTag = region.getCompound("Size").orElse(new NbtCompound());
+            CompoundTag posTag = region.getCompound("Position").orElse(new CompoundTag());
+            CompoundTag sizeTag = region.getCompound("Size").orElse(new CompoundTag());
 
             int px = posTag.getInt("x").orElse(0);
             int py = posTag.getInt("y").orElse(0);
@@ -62,10 +62,10 @@ public final class LitematicReader {
             int startY = py + (sy < 0 ? sy + 1 : 0);
             int startZ = pz + (sz < 0 ? sz + 1 : 0);
 
-            NbtList paletteNbt = region.getList("BlockStatePalette").orElse(new NbtList());
+            ListTag paletteNbt = region.getList("BlockStatePalette").orElse(new ListTag());
             List<BlockState> palette = new ArrayList<>(paletteNbt.size());
             for (int i = 0; i < paletteNbt.size(); i++) {
-                NbtCompound entry = paletteNbt.getCompound(i).orElse(new NbtCompound());
+                CompoundTag entry = paletteNbt.getCompound(i).orElse(new CompoundTag());
                 palette.add(parseBlockState(entry));
             }
 
@@ -111,20 +111,16 @@ public final class LitematicReader {
 
         if (rawTasks.isEmpty()) return rawTasks;
 
-        // Dịch gốc về (0, 0, 0) để đặt đúng tại chân người chơi / /autobuild pos
         List<BuildTask> normalized = new ArrayList<>(rawTasks.size());
         for (BuildTask task : rawTasks) {
-            normalized.add(new BuildTask(
-                    task.offset().add(-minX, -minY, -minZ),
-                    task.state()
-            ));
+            normalized.add(new BuildTask(task.offset().offset(-minX, -minY, -minZ), task.state()));
         }
         return normalized;
     }
 
     public static List<BuildTask> createPreset(String presetName, BlockState fallbackState) {
         BlockState state = (fallbackState == null || fallbackState.isAir())
-                ? Blocks.COBBLESTONE.getDefaultState()
+                ? Blocks.COBBLESTONE.defaultBlockState()
                 : fallbackState;
         List<BuildTask> tasks = new ArrayList<>();
 
@@ -144,11 +140,9 @@ public final class LitematicReader {
                 }
             }
             case "farm" -> {
-                // Viền nông trại 9x9 chừa ô nước ở giữa (4, 0, 4)
                 for (int x = 0; x < 9; x++) {
                     for (int z = 0; z < 9; z++) {
-                        boolean isBorder = (x == 0 || x == 8 || z == 0 || z == 8);
-                        if (isBorder) {
+                        if (x == 0 || x == 8 || z == 0 || z == 8) {
                             tasks.add(new BuildTask(new BlockPos(x, 0, z), state));
                             tasks.add(new BuildTask(new BlockPos(x, 1, z), state));
                         }
@@ -162,21 +156,21 @@ public final class LitematicReader {
         return tasks;
     }
 
-    private static BlockState parseBlockState(NbtCompound entry) {
+    private static BlockState parseBlockState(CompoundTag entry) {
         String name = entry.getString("Name").orElse("minecraft:air");
         Identifier id = Identifier.tryParse(name);
-        if (id == null) return Blocks.AIR.getDefaultState();
+        if (id == null) return Blocks.AIR.defaultBlockState();
 
-        Block block = Registries.BLOCK.get(id);
+        Block block = BuiltInRegistries.BLOCK.getOptional(id).orElse(Blocks.AIR);
         if (block == Blocks.AIR || block == Blocks.CAVE_AIR || block == Blocks.VOID_AIR) {
-            return Blocks.AIR.getDefaultState();
+            return Blocks.AIR.defaultBlockState();
         }
 
-        BlockState state = block.getDefaultState();
-        NbtCompound props = entry.getCompound("Properties").orElse(null);
+        BlockState state = block.defaultBlockState();
+        CompoundTag props = entry.getCompound("Properties").orElse(null);
         if (props != null) {
-            for (String propName : props.getKeys()) {
-                Property<?> property = block.getStateManager().getProperty(propName);
+            for (String propName : props.keySet()) {
+                Property<?> property = block.getStateDefinition().getProperty(propName);
                 if (property != null) {
                     String value = props.getString(propName).orElse("");
                     state = applyProperty(state, property, value);
@@ -187,7 +181,7 @@ public final class LitematicReader {
     }
 
     private static <T extends Comparable<T>> BlockState applyProperty(BlockState state, Property<T> prop, String value) {
-        Optional<T> parsed = prop.parse(value);
-        return parsed.map(v -> state.with(prop, v)).orElse(state);
+        Optional<T> parsed = prop.getValue(value);
+        return parsed.map(v -> state.setValue(prop, v)).orElse(state);
     }
 }
