@@ -196,7 +196,7 @@ public class BuildEngine {
             return;
         }
 
-        Iterator> it = pendingTargets.entrySet().iterator();
+      var it = pendingTargets.entrySet().iterator();
         int lowestY = Integer.MAX_VALUE;
         while (it.hasNext()) {
             Map.Entry<BlockPos, BlockState> entry = it.next();
