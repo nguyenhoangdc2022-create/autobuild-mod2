@@ -1,23 +1,21 @@
 package com.example.autobuild;
 
-import net.minecraft.block.Block;
-import net.minecraft.block.Blocks;
-import net.minecraft.util.math.BlockPos;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 
 public class BuildConfig {
-    // --- Điều khiển xây dựng cơ bản (KingMC) ---
-    public int placeDelayTicks = 4;      // 4 tick = 5 block/s (ổn định cho KingMC)
-    public int breakDelayTicks = 2;      // chu kỳ cập nhật đào kính
-    public int verifyDelayTicks = 4;     // chờ server xác nhận khối thật
-    public int maxRetries = 3;           // số lần thử lại khi rollback/lag
-    public double maxReach = 4.2;        // tầm với hợp lệ phía server
-    public int chestSearchRadius = 4;    // bán kính tìm rương/thùng
+    public int placeDelayTicks = 4;
+    public int breakDelayTicks = 2;
+    public int verifyDelayTicks = 4;
+    public int maxRetries = 3;
+    public double maxReach = 4.2;
+    public int chestSearchRadius = 4;
 
     public boolean autoChestRestock = true;
     public boolean autoRotate = true;
     public boolean favorite = false;
 
-    // --- Nhóm Movement ---
     public boolean useBaritone = true;
     public int stuckTicks = 60;
     public int unreachableCooldown = 100;
@@ -26,24 +24,22 @@ public class BuildConfig {
     public String chunkOrigin = "Litematica";
     public String targetMode = "Chunk sweep";
     public boolean coverageStands = true;
-    public boolean useGlassScaffold = true;    // Scaffold Routes
-    public int scaffoldBlockIndex = 0;         // Scaffold Blocks (0 = Glass)
-    public boolean autoCleanGlass = false;     // Cleanup Scaffold Bridges
+    public boolean useGlassScaffold = true;
+    public int scaffoldBlockIndex = 0;
+    public boolean autoCleanGlass = false;
     public boolean keepRoute = true;
     public boolean walkAndPlace = true;
     public boolean parkBadTiles = true;
 
-    // --- Nhóm Supply ---
     public int supplyBucketLimit = 36;
-    public boolean supplyHome = false;         // mặc định TẮT để tránh tự /home khi chưa setup trên server
+    public boolean supplyHome = false;
     public String supplyHomeName = "alicesupply";
     public String supplyHomeTemp = "alicetmp";
     public int supplyHomeDistance = 0;
     public int supplyHomeLayers = 0;
 
-    // --- HUD & Bản vẽ ---
     public boolean showFloatingButton = true;
-    public int hudCorner = 0;            // 0: Trên-Phải, 1: Trên-Trái, 2: Dưới-Phải, 3: Dưới-Trái
+    public int hudCorner = 0;
     public BlockPos origin = null;
     public String activeSchematicName = "";
 
