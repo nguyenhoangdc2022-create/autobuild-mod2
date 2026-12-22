@@ -1,32 +1,27 @@
 package com.example.autobuild;
 
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.screen.GenericContainerScreenHandler;
-import net.minecraft.screen.slot.SlotActionType;
-import net.minecraft.text.Text;
-import net.minecraft.util.Hand;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Box;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.*;
 
 public class BuildEngine {
     public enum State {
-        IDLE,
-        BUILDING,
-        PAUSED,
-        CLEANING_GLASS,
-        OPENING_CHEST,
-        LOOTING_CHEST
+        IDLE, BUILDING, PAUSED, CLEANING_GLASS, OPENING_CHEST, LOOTING_CHEST
     }
 
     private static final int MAX_SCAFFOLD_DEPTH = 4;
@@ -41,29 +36,19 @@ public class BuildEngine {
     private final Set<BlockPos> tempGlassSet = new HashSet<>();
 
     private int cooldownTicks = 0;
-
-    // Trạng thái chờ xác nhận rollback sau khi đặt/phá
     private BlockPos verifyPos = null;
     private Block verifyExpectedBlock = null;
     private boolean verifyExpectAir = false;
     private int verifyTimer = 0;
 
-    // Trạng thái lấy đồ trong rương
     private Block neededRestockBlock = null;
     private int chestWaitTicks = 0;
     private BlockPos currentBreakPos = null;
 
-    public State getState() {
-        return state;
-    }
-
-    public int getRemainingCount() {
-        return pendingTargets.size();
-    }
-
-    public int getTempGlassCount() {
-        return tempGlassSet.size();
-    }
+    public State getState() { return state; }
+    public int getRemainingCount() { return pendingTargets.size(); }
+    public int getTempGlassCount() { return tempGlassSet.size(); }
+    public boolean hasSchematic() { return !loadedSchematic.isEmpty(); }
 
     public void setSchematic(List<LitematicReader.BuildTask> tasks, String name) {
         loadedSchematic.clear();
@@ -71,17 +56,13 @@ public class BuildEngine {
         config.activeSchematicName = name;
     }
 
-    public boolean hasSchematic() {
-        return !loadedSchematic.isEmpty();
-    }
-
-    public void setOriginAtPlayer(MinecraftClient client) {
+    public void setOriginAtPlayer(Minecraft client) {
         if (client.player == null) return;
-        config.origin = client.player.getBlockPos();
+        config.origin = client.player.blockPosition();
         sendMsg(client, "§a[AutoBuild] Đã đặt gốc tại: §f" + formatPos(config.origin));
     }
 
-    public void start(MinecraftClient client) {
+    public void start(Minecraft client) {
         if (client.player == null) return;
         if (state == State.PAUSED && !pendingTargets.isEmpty()) {
             state = State.BUILDING;
@@ -93,7 +74,7 @@ public class BuildEngine {
             return;
         }
         if (config.origin == null) {
-            config.origin = client.player.getBlockPos();
+            config.origin = client.player.blockPosition();
         }
 
         pendingTargets.clear();
@@ -101,33 +82,32 @@ public class BuildEngine {
         resetVerify();
 
         List<LitematicReader.BuildTask> sorted = new ArrayList<>(loadedSchematic);
-        // Sắp xếp thứ tự xây theo Target Mode trong menu
         if ("Nearest first".equals(config.targetMode)) {
-            BlockPos p = client.player.getBlockPos();
-            sorted.sort(Comparator.comparingDouble(t -> config.origin.add(t.offset()).getSquaredDistance(p)));
+            BlockPos p = client.player.blockPosition();
+            sorted.sort(Comparator.comparingDouble(t -> config.origin.offset(t.offset()).distSqr(p)));
         } else {
             sorted.sort(Comparator
                     .comparingInt((LitematicReader.BuildTask t) -> t.offset().getY())
-                    .thenComparingDouble(t -> t.offset().getSquaredDistance(0, t.offset().getY(), 0)));
+                    .thenComparingDouble(t -> (double) t.offset().getX() * t.offset().getX()
+                            + (double) t.offset().getZ() * t.offset().getZ()));
         }
 
         for (LitematicReader.BuildTask task : sorted) {
-            BlockPos worldPos = config.origin.add(task.offset());
-            pendingTargets.put(worldPos, task.state());
+            pendingTargets.put(config.origin.offset(task.offset()), task.state());
         }
 
         state = State.BUILDING;
         sendMsg(client, "§a[AutoBuild] Bắt đầu xây §e" + config.activeSchematicName + " §a(" + pendingTargets.size() + " khối).");
     }
 
-    public void pause(MinecraftClient client) {
+    public void pause(Minecraft client) {
         if (state == State.BUILDING || state == State.OPENING_CHEST || state == State.LOOTING_CHEST) {
             state = State.PAUSED;
             sendMsg(client, "§e[AutoBuild] Đã tạm dừng.");
         }
     }
 
-    public void stop(MinecraftClient client) {
+    public void stop(Minecraft client) {
         state = State.IDLE;
         pendingTargets.clear();
         retryCounts.clear();
@@ -137,7 +117,7 @@ public class BuildEngine {
         sendMsg(client, "§c[AutoBuild] Đã dừng và xóa hàng đợi.");
     }
 
-    public void triggerGlassCleanup(MinecraftClient client) {
+    public void triggerGlassCleanup(Minecraft client) {
         if (tempGlassSet.isEmpty()) {
             sendMsg(client, "§e[AutoBuild] Không còn khối giàn giáo tạm nào để phá.");
             return;
@@ -148,16 +128,15 @@ public class BuildEngine {
         sendMsg(client, "§b[AutoBuild] Bắt đầu dọn §f" + tempGlassSet.size() + " §bkhối giàn giáo tạm...");
     }
 
-    public void tick(MinecraftClient client) {
-        if (client.player == null || client.world == null || client.interactionManager == null) return;
+    public void tick(Minecraft client) {
+        if (client.player == null || client.level == null || client.gameMode == null) return;
         if (state == State.IDLE || state == State.PAUSED) return;
 
-        // Xử lý chờ xác nhận server chống rollback
         if (verifyPos != null) {
             verifyTimer--;
             if (verifyTimer <= 0) {
-                Block actual = client.world.getBlockState(verifyPos).getBlock();
-                boolean ok = verifyExpectAir ? client.world.getBlockState(verifyPos).isAir() : actual == verifyExpectedBlock;
+                BlockState st = client.level.getBlockState(verifyPos);
+                boolean ok = verifyExpectAir ? st.isAir() : st.getBlock() == verifyExpectedBlock;
 
                 if (ok) {
                     if (!verifyExpectAir) {
@@ -170,7 +149,6 @@ public class BuildEngine {
                     }
                 } else {
                     if (verifyExpectAir) {
-                        // Khối tạm chưa vỡ -> đẩy lại vào đỉnh stack để phá lại
                         tempGlassStack.push(verifyPos);
                     } else if (tempGlassSet.contains(verifyPos)) {
                         tempGlassSet.remove(verifyPos);
@@ -207,7 +185,7 @@ public class BuildEngine {
         }
     }
 
-    private void tickBuilding(MinecraftClient client) {
+    private void tickBuilding(Minecraft client) {
         if (pendingTargets.isEmpty()) {
             if (config.autoCleanGlass && !tempGlassSet.isEmpty()) {
                 triggerGlassCleanup(client);
@@ -218,45 +196,39 @@ public class BuildEngine {
             return;
         }
 
-        // Lọc bỏ các ô đã có sẵn đúng khối
         Iterator> it = pendingTargets.entrySet().iterator();
         int lowestY = Integer.MAX_VALUE;
         while (it.hasNext()) {
             Map.Entry<BlockPos, BlockState> entry = it.next();
             BlockPos pos = entry.getKey();
-            if (!client.world.isChunkLoaded(pos)) continue;
+            if (!client.level.isLoaded(pos)) continue;
 
-            Block actual = client.world.getBlockState(pos).getBlock();
-            if (actual == entry.getValue().getBlock()) {
+            if (client.level.getBlockState(pos).getBlock() == entry.getValue().getBlock()) {
                 it.remove();
                 retryCounts.remove(pos);
                 continue;
             }
-            if (pos.getY() < lowestY) {
-                lowestY = pos.getY();
-            }
+            if (pos.getY() < lowestY) lowestY = pos.getY();
         }
 
-        if (pendingTargets.isEmpty()) return;
-        if (lowestY == Integer.MAX_VALUE) return;
+        if (pendingTargets.isEmpty() || lowestY == Integer.MAX_VALUE) return;
 
-        // Ưu tiên tìm ô trong lớp Y thấp nhất (hoặc gần nhất nếu chọn Nearest first)
         BlockPos chosenPos = null;
         BlockState chosenState = null;
         BlockHitResult chosenHit = null;
         double bestDist = Double.MAX_VALUE;
         BlockPos fallbackForScaffold = null;
         double fallbackDist = Double.MAX_VALUE;
-        Vec3d eye = client.player.getEyePos();
+        Vec3 eye = client.player.getEyePosition();
         boolean nearestMode = "Nearest first".equals(config.targetMode);
 
         for (Map.Entry<BlockPos, BlockState> entry : pendingTargets.entrySet()) {
             BlockPos pos = entry.getKey();
             if (!nearestMode && pos.getY() != lowestY) continue;
-            if (!client.world.getBlockState(pos).isReplaceable()) continue;
+            if (!client.level.getBlockState(pos).canBeReplaced()) continue;
             if (intersectsPlayer(client, pos)) continue;
 
-            double dist = eye.distanceTo(Vec3d.ofCenter(pos));
+            double dist = eye.distanceTo(Vec3.atCenterOf(pos));
             if (dist < fallbackDist) {
                 fallbackDist = dist;
                 fallbackForScaffold = pos;
@@ -271,7 +243,6 @@ public class BuildEngine {
             }
         }
 
-        // Đặt khối chính nếu có mặt đỡ
         if (chosenPos != null && chosenHit != null) {
             Block targetBlock = chosenState.getBlock();
             if (!InventoryHelper.selectBlock(client, targetBlock)) {
@@ -282,7 +253,6 @@ public class BuildEngine {
             return;
         }
 
-        // Không có mặt đỡ -> bắc cầu bằng khối giàn giáo đã chọn (Scaffold Blocks)
         if (config.useGlassScaffold && fallbackForScaffold != null) {
             Block scaffoldBlock = config.getScaffoldBlock();
             if (!InventoryHelper.selectBlock(client, scaffoldBlock)) {
@@ -307,11 +277,11 @@ public class BuildEngine {
         cooldownTicks = config.placeDelayTicks;
     }
 
-    private void tickCleaningGlass(MinecraftClient client) {
+    private void tickCleaningGlass(Minecraft client) {
         Block scaffoldBlock = config.getScaffoldBlock();
 
         if (currentBreakPos != null) {
-            BlockState st = client.world.getBlockState(currentBreakPos);
+            BlockState st = client.level.getBlockState(currentBreakPos);
             if (st.isAir() || st.getBlock() != scaffoldBlock) {
                 tempGlassSet.remove(currentBreakPos);
                 currentBreakPos = null;
@@ -319,7 +289,7 @@ public class BuildEngine {
                 return;
             }
 
-            double dist = client.player.getEyePos().distanceTo(Vec3d.ofCenter(currentBreakPos));
+            double dist = client.player.getEyePosition().distanceTo(Vec3.atCenterOf(currentBreakPos));
             if (dist > config.maxReach) {
                 tempGlassStack.addLast(currentBreakPos);
                 currentBreakPos = null;
@@ -328,13 +298,11 @@ public class BuildEngine {
             }
 
             InventoryHelper.selectBestTool(client, st);
-            if (config.autoRotate) {
-                lookAt(client, Vec3d.ofCenter(currentBreakPos));
-            }
-            client.interactionManager.updateBlockBreakingProgress(currentBreakPos, Direction.UP);
-            client.player.swingHand(Hand.MAIN_HAND);
+            if (config.autoRotate) lookAt(client, Vec3.atCenterOf(currentBreakPos));
+            client.gameMode.continueDestroyBlock(currentBreakPos, Direction.UP);
+            client.player.swing(InteractionHand.MAIN_HAND);
 
-            if (client.world.getBlockState(currentBreakPos).isAir()) {
+            if (client.level.getBlockState(currentBreakPos).isAir()) {
                 verifyPos = currentBreakPos;
                 verifyExpectAir = true;
                 verifyTimer = config.verifyDelayTicks;
@@ -346,18 +314,16 @@ public class BuildEngine {
         while (!tempGlassStack.isEmpty()) {
             BlockPos pos = tempGlassStack.pop();
             if (!tempGlassSet.contains(pos)) continue;
-            if (!client.world.isChunkLoaded(pos)) {
+            if (!client.level.isLoaded(pos)) {
                 tempGlassStack.addLast(pos);
                 cooldownTicks = 5;
                 return;
             }
 
-            BlockState st = client.world.getBlockState(pos);
-            if (st.getBlock() != scaffoldBlock) {
+            if (client.level.getBlockState(pos).getBlock() != scaffoldBlock) {
                 tempGlassSet.remove(pos);
                 continue;
             }
-
             currentBreakPos = pos;
             return;
         }
@@ -367,7 +333,7 @@ public class BuildEngine {
         sendMsg(client, "§a[AutoBuild] Đã dọn sạch toàn bộ giàn giáo tạm!");
     }
 
-    private void handleMissingBlock(MinecraftClient client, Block block) {
+    private void handleMissingBlock(Minecraft client, Block block) {
         if (!config.autoChestRestock) {
             pause(client);
             sendMsg(client, "§e[AutoBuild] Đã hết khối: §f" + block.getName().getString());
@@ -382,18 +348,18 @@ public class BuildEngine {
         }
 
         neededRestockBlock = block;
-        Vec3d hitPos = Vec3d.ofCenter(chestPos);
+        Vec3 hitPos = Vec3.atCenterOf(chestPos);
         if (config.autoRotate) lookAt(client, hitPos);
 
         BlockHitResult hit = new BlockHitResult(hitPos, Direction.UP, chestPos, false);
-        client.interactionManager.interactBlock(client.player, Hand.MAIN_HAND, hit);
+        client.gameMode.useItemOn(client.player, InteractionHand.MAIN_HAND, hit);
         state = State.OPENING_CHEST;
         chestWaitTicks = 20;
         cooldownTicks = 3;
     }
 
-    private void tickOpeningChest(MinecraftClient client) {
-        if (client.player.currentScreenHandler instanceof GenericContainerScreenHandler) {
+    private void tickOpeningChest(Minecraft client) {
+        if (client.player.containerMenu instanceof ChestMenu) {
             state = State.LOOTING_CHEST;
             cooldownTicks = 3;
             return;
@@ -405,15 +371,14 @@ public class BuildEngine {
         }
     }
 
-    private void tickLootingChest(MinecraftClient client) {
-        if (!(client.player.currentScreenHandler instanceof GenericContainerScreenHandler handler) || neededRestockBlock == null) {
+    private void tickLootingChest(Minecraft client) {
+        if (!(client.player.containerMenu instanceof ChestMenu handler) || neededRestockBlock == null) {
             state = State.BUILDING;
             return;
         }
 
-        // Giới hạn số stack lấy từ rương theo Supply Bucket Limit
         if (InventoryHelper.countBlock(client, neededRestockBlock) >= config.supplyBucketLimit * 64) {
-            client.player.closeHandledScreen();
+            client.player.closeContainer();
             state = State.BUILDING;
             cooldownTicks = 4;
             sendMsg(client, "§a[AutoBuild] Đã lấy đủ giới hạn " + neededRestockBlock.getName().getString() + ".");
@@ -423,23 +388,23 @@ public class BuildEngine {
 
         Item neededItem = neededRestockBlock.asItem();
         if (!InventoryHelper.hasInventorySpaceFor(client, neededItem)) {
-            client.player.closeHandledScreen();
+            client.player.closeContainer();
             state = State.BUILDING;
             cooldownTicks = 4;
             return;
         }
 
-        int containerSlots = handler.getRows() * 9;
+        int containerSlots = handler.getRowCount() * 9;
         for (int i = 0; i < containerSlots; i++) {
-            ItemStack stack = handler.getSlot(i).getStack();
+            ItemStack stack = handler.getSlot(i).getItem();
             if (!stack.isEmpty() && stack.getItem() == neededItem) {
-                client.interactionManager.clickSlot(handler.syncId, i, 0, SlotActionType.QUICK_MOVE, client.player);
+                client.gameMode.handleInventoryMouseClick(handler.containerId, i, 0, ClickType.QUICK_MOVE, client.player);
                 cooldownTicks = Math.max(2, config.placeDelayTicks);
-                return; // chỉ chuyển 1 ô mỗi nhịp tránh bị server kick
+                return;
             }
         }
 
-        client.player.closeHandledScreen();
+        client.player.closeContainer();
         if (InventoryHelper.countBlock(client, neededRestockBlock) > 0) {
             state = State.BUILDING;
             cooldownTicks = 4;
@@ -451,12 +416,10 @@ public class BuildEngine {
         neededRestockBlock = null;
     }
 
-    private void placeAt(MinecraftClient client, BlockPos targetPos, Block expectedBlock, BlockHitResult hit) {
-        if (config.autoRotate) {
-            lookAt(client, hit.getPos());
-        }
-        client.interactionManager.interactBlock(client.player, Hand.MAIN_HAND, hit);
-        client.player.swingHand(Hand.MAIN_HAND);
+    private void placeAt(Minecraft client, BlockPos targetPos, Block expectedBlock, BlockHitResult hit) {
+        if (config.autoRotate) lookAt(client, hit.getLocation());
+        client.gameMode.useItemOn(client.player, InteractionHand.MAIN_HAND, hit);
+        client.player.swing(InteractionHand.MAIN_HAND);
 
         verifyPos = targetPos;
         verifyExpectedBlock = expectedBlock;
@@ -467,7 +430,7 @@ public class BuildEngine {
 
     private record ScaffoldStep(BlockPos pos, BlockHitResult hit) {}
 
-    private ScaffoldStep findGlassScaffoldStep(MinecraftClient client, BlockPos goal) {
+    private ScaffoldStep findGlassScaffoldStep(Minecraft client, BlockPos goal) {
         Queue<BlockPos> queue = new ArrayDeque<>();
         Map<BlockPos, Integer> depths = new HashMap<>();
         queue.add(goal);
@@ -479,17 +442,14 @@ public class BuildEngine {
             if (depth >= MAX_SCAFFOLD_DEPTH) continue;
 
             for (Direction dir : Direction.values()) {
-                BlockPos next = current.offset(dir);
-                if (depths.containsKey(next)) continue;
-                if (pendingTargets.containsKey(next)) continue; // không đặt khối tạm đè ô bản vẽ
-                if (!client.world.isChunkLoaded(next)) continue;
-                if (!client.world.getBlockState(next).isReplaceable()) continue;
+                BlockPos next = current.relative(dir);
+                if (depths.containsKey(next) || pendingTargets.containsKey(next)) continue;
+                if (!client.level.isLoaded(next)) continue;
+                if (!client.level.getBlockState(next).canBeReplaced()) continue;
                 if (intersectsPlayer(client, next)) continue;
 
                 BlockHitResult hit = findPlaceHitResult(client, next);
-                if (hit != null) {
-                    return new ScaffoldStep(next, hit);
-                }
+                if (hit != null) return new ScaffoldStep(next, hit);
 
                 depths.put(next, depth + 1);
                 queue.add(next);
@@ -498,38 +458,38 @@ public class BuildEngine {
         return null;
     }
 
-    private BlockHitResult findPlaceHitResult(MinecraftClient client, BlockPos targetPos) {
-        Vec3d eye = client.player.getEyePos();
+    private BlockHitResult findPlaceHitResult(Minecraft client, BlockPos targetPos) {
+        Vec3 eye = client.player.getEyePosition();
         for (Direction dir : Direction.values()) {
-            BlockPos neighborPos = targetPos.offset(dir);
-            BlockState neighborState = client.world.getBlockState(neighborPos);
-            if (neighborState.isAir() || neighborState.isReplaceable()) continue;
-            // Tránh click nhầm vào rương/lò/bàn chế tạo khi đặt cạnh
-            if (neighborState.createScreenHandlerFactory(client.world, neighborPos) != null) continue;
+            BlockPos neighborPos = targetPos.relative(dir);
+            BlockState neighborState = client.level.getBlockState(neighborPos);
+            if (neighborState.isAir() || neighborState.canBeReplaced()) continue;
+            if (neighborState.getMenuProvider(client.level, neighborPos) != null) continue;
 
             Direction face = dir.getOpposite();
-            Vec3d hitPos = Vec3d.ofCenter(neighborPos).add(Vec3d.of(face.getVector()).multiply(0.5));
+            Vec3 hitPos = Vec3.atCenterOf(neighborPos)
+                    .add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
             if (eye.distanceTo(hitPos) <= config.maxReach) {
                 return new BlockHitResult(hitPos, face, neighborPos, false);
             }
         }
         return null;
     }
- 
-    private BlockPos findNearestContainer(MinecraftClient client) {
-        BlockPos origin = client.player.getBlockPos();
+
+    private BlockPos findNearestContainer(Minecraft client) {
+        BlockPos origin = client.player.blockPosition();
         int r = config.chestSearchRadius;
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
-        Vec3d eye = client.player.getEyePos();
+        Vec3 eye = client.player.getEyePosition();
 
         for (int dx = -r; dx <= r; dx++) {
             for (int dy = -2; dy <= 2; dy++) {
                 for (int dz = -r; dz <= r; dz++) {
-                    BlockPos p = origin.add(dx, dy, dz);
-                    Block b = client.world.getBlockState(p).getBlock();
+                    BlockPos p = origin.offset(dx, dy, dz);
+                    Block b = client.level.getBlockState(p).getBlock();
                     if (b == Blocks.CHEST || b == Blocks.TRAPPED_CHEST || b == Blocks.BARREL) {
-                        double d = eye.distanceTo(Vec3d.ofCenter(p));
+                        double d = eye.distanceTo(Vec3.atCenterOf(p));
                         if (d <= config.maxReach && d < bestDist) {
                             bestDist = d;
                             best = p;
@@ -541,13 +501,12 @@ public class BuildEngine {
         return best;
     }
 
-    private boolean intersectsPlayer(MinecraftClient client, BlockPos pos) {
-        Box blockBox = new Box(pos);
-        return client.player.getBoundingBox().intersects(blockBox);
+    private boolean intersectsPlayer(Minecraft client, BlockPos pos) {
+        return client.player.getBoundingBox().intersects(new AABB(pos));
     }
 
-    private void lookAt(MinecraftClient client, Vec3d target) {
-        Vec3d eye = client.player.getEyePos();
+    private void lookAt(Minecraft client, Vec3 target) {
+   Vec3 eye = client.player.getEyePosition();
         double dx = target.x - eye.x;
         double dy = target.y - eye.y;
         double dz = target.z - eye.z;
@@ -555,8 +514,8 @@ public class BuildEngine {
 
         float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0f;
         float pitch = (float) -Math.toDegrees(Math.atan2(dy, hDist));
-        client.player.setYaw(MathHelper.wrapDegrees(yaw));
-        client.player.setPitch(MathHelper.clamp(pitch, -90.0f, 90.0f));
+        client.player.setYRot(Mth.wrapDegrees(yaw));
+        client.player.setXRot(Mth.clamp(pitch, -90.0f, 90.0f));
     }
 
     private void resetVerify() {
@@ -570,10 +529,9 @@ public class BuildEngine {
         return p.getX() + ", " + p.getY() + ", " + p.getZ();
     }
 
-    public static void sendMsg(MinecraftClient client, String msg) {
+    public static void sendMsg(Minecraft client, String msg) {
         if (client.player != null) {
-            client.player.sendMessage(Text.literal(msg), false);
+            client.player.displayClientMessage(Component.literal(msg), false);
         }
     }
 }
-
