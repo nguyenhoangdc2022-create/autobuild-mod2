@@ -15,6 +15,9 @@ public class BuildConfig {
     public boolean autoChestRestock = true;
     public boolean autoRotate = true;
 
+    public boolean showFloatingButton = true;
+    public int hudCorner = 0;            // 0: Trên-Phải, 1: Trên-Trái, 2: Dưới-Phải, 3: Dưới-Trái
+
     public BlockPos origin = null;
     public String activeSchematicName = "";
 
@@ -28,5 +31,18 @@ public class BuildConfig {
         } else {
             placeDelayTicks = 2;
         }
+    }
+
+    public void cycleHudCorner() {
+        hudCorner = (hudCorner + 1) % 4;
+    }
+
+    public String getHudCornerName() {
+        return switch (hudCorner) {
+            case 1 -> "Trên-Trái";
+            case 2 -> "Dưới-Phải";
+            case 3 -> "Dưới-Trái";
+            default -> "Trên-Phải";
+        };
     }
 }
