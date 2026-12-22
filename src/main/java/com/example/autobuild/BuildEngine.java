@@ -101,9 +101,15 @@ public class BuildEngine {
         resetVerify();
 
         List<LitematicReader.BuildTask> sorted = new ArrayList<>(loadedSchematic);
-        sorted.sort(Comparator
-                .comparingInt((LitematicReader.BuildTask t) -> t.offset().getY())
-                .thenComparingDouble(t -> t.offset().getSquaredDistance(0, t.offset().getY(), 0)));
+        // Sắp xếp thứ tự xây theo Target Mode trong menu
+        if ("Nearest first".equals(config.targetMode)) {
+            BlockPos p = client.player.getBlockPos();
+            sorted.sort(Comparator.comparingDouble(t -> config.origin.add(t.offset()).getSquaredDistance(p)));
+        } else {
+            sorted.sort(Comparator
+                    .comparingInt((LitematicReader.BuildTask t) -> t.offset().getY())
+                    .thenComparingDouble(t -> t.offset().getSquaredDistance(0, t.offset().getY(), 0)));
+        }
 
         for (LitematicReader.BuildTask task : sorted) {
             BlockPos worldPos = config.origin.add(task.offset());
@@ -133,13 +139,13 @@ public class BuildEngine {
 
     public void triggerGlassCleanup(MinecraftClient client) {
         if (tempGlassSet.isEmpty()) {
-            sendMsg(client, "§e[AutoBuild] Không còn kính tạm nào để phá.");
+            sendMsg(client, "§e[AutoBuild] Không còn khối giàn giáo tạm nào để phá.");
             return;
         }
         state = State.CLEANING_GLASS;
         currentBreakPos = null;
         resetVerify();
-        sendMsg(client, "§b[AutoBuild] Bắt đầu dọn §f" + tempGlassSet.size() + " §bkhối kính tạm...");
+        sendMsg(client, "§b[AutoBuild] Bắt đầu dọn §f" + tempGlassSet.size() + " §bkhối giàn giáo tạm...");
     }
 
     public void tick(MinecraftClient client) {
@@ -155,9 +161,7 @@ public class BuildEngine {
 
                 if (ok) {
                     if (!verifyExpectAir) {
-                        if (tempGlassSet.contains(verifyPos)) {
-                            // Vừa xác nhận đặt kính tạm thành công
-                        } else {
+                        if (!tempGlassSet.contains(verifyPos)) {
                             pendingTargets.remove(verifyPos);
                             retryCounts.remove(verifyPos);
                         }
@@ -166,7 +170,7 @@ public class BuildEngine {
                     }
                 } else {
                     if (verifyExpectAir) {
-                        // Kính chưa vỡ -> đẩy lại vào đỉnh stack để phá lại
+                        // Khối tạm chưa vỡ -> đẩy lại vào đỉnh stack để phá lại
                         tempGlassStack.push(verifyPos);
                     } else if (tempGlassSet.contains(verifyPos)) {
                         tempGlassSet.remove(verifyPos);
@@ -174,9 +178,11 @@ public class BuildEngine {
                     } else {
                         int tries = retryCounts.getOrDefault(verifyPos, 0) + 1;
                         if (tries >= config.maxRetries) {
-                            pendingTargets.remove(verifyPos);
                             retryCounts.remove(verifyPos);
-                            sendMsg(client, "§c[AutoBuild] Bỏ qua ô lỗi " + formatPos(verifyPos) + " sau " + tries + " lần thử.");
+                            if (config.parkBadTiles) {
+                                pendingTargets.remove(verifyPos);
+                                sendMsg(client, "§c[AutoBuild] Bỏ qua ô lỗi " + formatPos(verifyPos) + " sau " + tries + " lần thử.");
+                            }
                         } else {
                             retryCounts.put(verifyPos, tries);
                         }
@@ -234,7 +240,7 @@ public class BuildEngine {
         if (pendingTargets.isEmpty()) return;
         if (lowestY == Integer.MAX_VALUE) return;
 
-        // Ưu tiên tìm ô trong lớp Y thấp nhất có mặt đỡ liền kề & trong tầm với
+        // Ưu tiên tìm ô trong lớp Y thấp nhất (hoặc gần nhất nếu chọn Nearest first)
         BlockPos chosenPos = null;
         BlockState chosenState = null;
         BlockHitResult chosenHit = null;
@@ -242,10 +248,11 @@ public class BuildEngine {
         BlockPos fallbackForScaffold = null;
         double fallbackDist = Double.MAX_VALUE;
         Vec3d eye = client.player.getEyePos();
+        boolean nearestMode = "Nearest first".equals(config.targetMode);
 
         for (Map.Entry<BlockPos, BlockState> entry : pendingTargets.entrySet()) {
             BlockPos pos = entry.getKey();
-            if (pos.getY() != lowestY) continue;
+            if (!nearestMode && pos.getY() != lowestY) continue;
             if (!client.world.getBlockState(pos).isReplaceable()) continue;
             if (intersectsPlayer(client, pos)) continue;
 
@@ -275,14 +282,15 @@ public class BuildEngine {
             return;
         }
 
-        // Không có mặt đỡ -> bắc cầu kính tạm bằng BFS
+        // Không có mặt đỡ -> bắc cầu bằng khối giàn giáo đã chọn (Scaffold Blocks)
         if (config.useGlassScaffold && fallbackForScaffold != null) {
-            if (!InventoryHelper.selectBlock(client, Blocks.GLASS)) {
+            Block scaffoldBlock = config.getScaffoldBlock();
+            if (!InventoryHelper.selectBlock(client, scaffoldBlock)) {
                 if (config.autoChestRestock) {
-                    handleMissingBlock(client, Blocks.GLASS);
+                    handleMissingBlock(client, scaffoldBlock);
                 } else {
                     pause(client);
-                    sendMsg(client, "§e[AutoBuild] Hết Kính (Glass) để bắc cầu giàn giáo!");
+                    sendMsg(client, "§e[AutoBuild] Hết " + config.getScaffoldBlockName() + " để bắc cầu giàn giáo!");
                 }
                 return;
             }
@@ -291,7 +299,7 @@ public class BuildEngine {
             if (step != null) {
                 tempGlassSet.add(step.pos);
                 tempGlassStack.push(step.pos);
-                placeAt(client, step.pos, Blocks.GLASS, step.hit);
+                placeAt(client, step.pos, scaffoldBlock, step.hit);
                 return;
             }
         }
@@ -300,9 +308,11 @@ public class BuildEngine {
     }
 
     private void tickCleaningGlass(MinecraftClient client) {
+        Block scaffoldBlock = config.getScaffoldBlock();
+
         if (currentBreakPos != null) {
             BlockState st = client.world.getBlockState(currentBreakPos);
-            if (st.isAir() || st.getBlock() != Blocks.GLASS) {
+            if (st.isAir() || st.getBlock() != scaffoldBlock) {
                 tempGlassSet.remove(currentBreakPos);
                 currentBreakPos = null;
                 cooldownTicks = config.breakDelayTicks;
@@ -311,7 +321,6 @@ public class BuildEngine {
 
             double dist = client.player.getEyePos().distanceTo(Vec3d.ofCenter(currentBreakPos));
             if (dist > config.maxReach) {
-                // Ngoài tầm với -> đẩy lại vào đáy stack để người chơi tiến lại gần sau
                 tempGlassStack.addLast(currentBreakPos);
                 currentBreakPos = null;
                 cooldownTicks = 4;
@@ -344,7 +353,7 @@ public class BuildEngine {
             }
 
             BlockState st = client.world.getBlockState(pos);
-            if (st.getBlock() != Blocks.GLASS) {
+            if (st.getBlock() != scaffoldBlock) {
                 tempGlassSet.remove(pos);
                 continue;
             }
@@ -355,7 +364,7 @@ public class BuildEngine {
 
         state = State.IDLE;
         tempGlassSet.clear();
-        sendMsg(client, "§a[AutoBuild] Đã dọn sạch toàn bộ kính tạm!");
+        sendMsg(client, "§a[AutoBuild] Đã dọn sạch toàn bộ giàn giáo tạm!");
     }
 
     private void handleMissingBlock(MinecraftClient client, Block block) {
@@ -399,6 +408,16 @@ public class BuildEngine {
     private void tickLootingChest(MinecraftClient client) {
         if (!(client.player.currentScreenHandler instanceof GenericContainerScreenHandler handler) || neededRestockBlock == null) {
             state = State.BUILDING;
+            return;
+        }
+
+        // Giới hạn số stack lấy từ rương theo Supply Bucket Limit
+        if (InventoryHelper.countBlock(client, neededRestockBlock) >= config.supplyBucketLimit * 64) {
+            client.player.closeHandledScreen();
+            state = State.BUILDING;
+            cooldownTicks = 4;
+            sendMsg(client, "§a[AutoBuild] Đã lấy đủ giới hạn " + neededRestockBlock.getName().getString() + ".");
+            neededRestockBlock = null;
             return;
         }
 
@@ -462,7 +481,7 @@ public class BuildEngine {
             for (Direction dir : Direction.values()) {
                 BlockPos next = current.offset(dir);
                 if (depths.containsKey(next)) continue;
-                if (pendingTargets.containsKey(next)) continue; // không đặt kính đè ô bản vẽ
+                if (pendingTargets.containsKey(next)) continue; // không đặt khối tạm đè ô bản vẽ
                 if (!client.world.isChunkLoaded(next)) continue;
                 if (!client.world.getBlockState(next).isReplaceable()) continue;
                 if (intersectsPlayer(client, next)) continue;
@@ -497,29 +516,4 @@ public class BuildEngine {
         return null;
     }
 
-    private BlockPos findNearestContainer(MinecraftClient client) {
-        BlockPos origin = client.player.getBlockPos();
-        int r = config.chestSearchRadius;
-        BlockPos best = null;
-        double bestDist = Double.MAX_VALUE;
-        Vec3d eye = client.player.getEyePos();
-
-        for (int dx = -r; dx <= r; dx++) {
-            for (int dy = -2; dy <= 2; dy++) {
-                for (int dz = -r; dz <= r; dz++) {
-                    BlockPos p = origin.add(dx, dy, dz);
-                    Block b = client.world.getBlockState(p).getBlock();
-                    if (b == Blocks.CHEST || b == Blocks.TRAPPED_CHEST || b == Blocks.BARREL) {
-                        double d = eye.distanceTo(Vec3d.ofCenter(p));
-                        if (d <= config.maxReach && d < bestDist) {
-                            bestDist = d;
-                            best = p;
-                        }
-                    }
-                }
-            }
-        }
-        return best;
-    }
-
-    private boolean intersectsPlayer
+    private BlockPos findNearestC
