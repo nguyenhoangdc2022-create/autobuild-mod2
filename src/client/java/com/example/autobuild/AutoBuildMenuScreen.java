@@ -466,12 +466,6 @@ public class AutoBuildMenuScreen extends Screen {
                         }
                     }
                     case TEXT_INPUT -> {
-    if (inside(mx, my, controlX, y + 2, controlW, ROW_H - 4)) {
-                            r.onCycle.run();
-                            return;
-                        }
-                    }
-                    case TEXT_INPUT -> {
                         if (r.field != null && inside(mx, my, controlX, y + 2, controlW, ROW_H - 4)) {
                             this.setFocused(r.field);
                             r.field.setFocused(true);
