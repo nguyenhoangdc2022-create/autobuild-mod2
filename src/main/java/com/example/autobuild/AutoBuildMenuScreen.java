@@ -1,5 +1,6 @@
 package com.example.autobuild;
 
+import net.minecraft.block.Block;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
@@ -29,23 +30,20 @@ public class AutoBuildMenuScreen extends Screen {
         scanSchematics();
 
         int btnW = 148;
-        int btnH = 26;
-        int gap = 8;
+        int btnH = 22;
+        int gap = 5;
+        int totalH = 7 * btnH + 6 * gap;
         int centerX = this.width / 2;
-        int leftX = centerX - btnW - (gap / 2);
-        int rightX = centerX + (gap / 2);
-        int y = Math.max(46, this.height / 2 - 86);
+        int leftX = centerX - btnW - (gap / 2) - 1;
+        int rightX = leftX + btnW + 6;
+        int y = Math.max(40, (this.height - totalH) / 2 + 12);
 
         // Hàng 1: Điều khiển chính
         boolean running = engine.getState() == BuildEngine.State.BUILDING;
         addDrawableChild(ButtonWidget.builder(
                 Text.literal(running ? "⏸ Tạm dừng" : "▶ Bắt đầu / Tiếp"),
                 b -> {
-                    if (engine.getState() == BuildEngine.State.BUILDING) {
-                        engine.pause(client);
-                    } else {
-                        engine.start(client);
-                    }
+                    AutoBuildHud.toggleBuild(client, engine);
                     close();
                 }
         ).dimensions(leftX, y, btnW, btnH).build());
@@ -115,10 +113,29 @@ public class AutoBuildMenuScreen extends Screen {
                 }
         ).dimensions(rightX, y, btnW, btnH).build());
 
-        y += btnH + gap + 4;
+        y += btnH + gap;
 
-        // Hàng 5: Nạp file .litematic
-        int fullW = btnW * 2 + gap;
+        // Hàng 5: Nút nổi HUD
+        addDrawableChild(ButtonWidget.builder(
+                Text.literal("Nút nổi: " + (engine.config.showFloatingButton ? "§aBẬT" : "§cTẮT")),
+                b -> {
+                    engine.config.showFloatingButton = !engine.config.showFloatingButton;
+                    clearAndInit();
+                }
+        ).dimensions(leftX, y, btnW, btnH).build());
+
+        addDrawableChild(ButtonWidget.builder(
+                Text.literal("Vị trí: §b" + engine.config.getHudCornerName()),
+                b -> {
+                    engine.config.cycleHudCorner();
+                    clearAndInit();
+                }
+        ).dimensions(rightX, y, btnW, btnH).build());
+
+        y += btnH + gap;
+
+        // Hàng 6: Nạp file .litematic
+        int fullW = btnW * 2 + 6;
         String fileLabel = schematicFiles.isEmpty()
                 ? "Không có .litematic trong config/autobuild/schematics"
                 : "File: §b" + schematicFiles.get(selectedFileIdx).getFileName() + " §7(chạm đổi)";
@@ -136,13 +153,13 @@ public class AutoBuildMenuScreen extends Screen {
 
         y += btnH + gap;
 
-        // Hàng 6: Mẫu xây nhanh & Đóng
+        // Hàng 7: Mẫu xây nhanh & Đóng
         addDrawableChild(ButtonWidget.builder(
                 Text.literal("🧱 Tường 10x4"),
                 b -> {
                     var state = client.player.getMainHandStack().isEmpty()
                             ? null
-                            : net.minecraft.block.Block.getBlockFromItem(client.player.getMainHandStack().getItem()).getDefaultState();
+                            : Block.getBlockFromItem(client.player.getMainHandStack().getItem()).getDefaultState();
                     engine.setSchematic(LitematicReader.createPreset("wall", state), "wall_10x4");
                     engine.setOriginAtPlayer(client);
                     clearAndInit();
@@ -154,17 +171,17 @@ public class AutoBuildMenuScreen extends Screen {
                 b -> {
                     var state = client.player.getMainHandStack().isEmpty()
                             ? null
-                            : net.minecraft.block.Block.getBlockFromItem(client.player.getMainHandStack().getItem()).getDefaultState();
+                            : Block.getBlockFromItem(client.player.getMainHandStack().getItem()).getDefaultState();
                     engine.setSchematic(LitematicReader.createPreset("platform", state), "platform_7x7");
                     engine.setOriginAtPlayer(client);
                     clearAndInit();
                 }
-        ).dimensions(leftX + 103, y, 98, btnH).build());
+        ).dimensions(leftX + 102, y, 98, btnH).build());
 
         addDrawableChild(ButtonWidget.builder(
                 Text.literal("Đóng"),
                 b -> close()
-        ).dimensions(leftX + 206, y, 98, btnH).build());
+        ).dimensions(leftX + 204, y, 98, btnH).build());
     }
 
     private void scanSchematics() {
@@ -193,7 +210,6 @@ public class AutoBuildMenuScreen extends Screen {
         }
     }
 
-    // Ghi đè nền phẳng — tránh lỗi "Can only blur once per frame" trên Minecraft 1.21.x
     @Override
     public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
         context.fill(0, 0, this.width, this.height, 0xB0101218);
@@ -202,11 +218,11 @@ public class AutoBuildMenuScreen extends Screen {
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         super.render(context, mouseX, mouseY, delta);
-        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§l§bAutoBuild KingMC §7v2.0"), this.width / 2, 16, 0xFFFFFF);
+        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§l§bAutoBuild KingMC §7v2.0"), this.width / 2, 12, 0xFFFFFFFF);
         String status = "Trạng thái: §e" + engine.getState()
                 + " §7| Còn: §f" + engine.getRemainingCount()
                 + " §7| Bản vẽ: §a" + (engine.config.activeSchematicName.isEmpty() ? "Trống" : engine.config.activeSchematicName);
-        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(status), this.width / 2, 30, 0xE0E0E0);
+        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(status), this.width / 2, 26, 0xFFE0E0E0);
     }
 
     @Override
