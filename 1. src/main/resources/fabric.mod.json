@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "autobuild",
+  "version": "2.0.0",
+  "name": "AutoBuild KingMC",
+  "description": "Client-side AutoBuild with glass scaffolding, chest restock, and schematic support.",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.example.autobuild.AutoBuildMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "fabric-api": "*",
+    "minecraft": "~1.21",
+    "java": ">=21"
+  }
+}
